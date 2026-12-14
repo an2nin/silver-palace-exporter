@@ -1,0 +1,26 @@
+[project]
+name = "silver-palace-exporter"
+dynamic = ["version"]
+description = "Unofficial exporter for Silver Palace Revelation (pull) history"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = ["mitmproxy>=11"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: Microsoft :: Windows",
+    "Environment :: Console",
+]
+
+[project.scripts]
+silver-palace-exporter = "silver_palace_exporter.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.dynamic]
+version = { attr = "silver_palace_exporter.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
