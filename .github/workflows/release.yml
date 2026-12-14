@@ -1,0 +1,53 @@
+name: Release
+
+# Push a tag like v0.1.0 to test and publish a release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run tests
+        run: |
+          python -m pip install -e .
+          python -m unittest discover tests -v
+
+      - name: Check the tag matches the package version
+        shell: pwsh
+        run: |
+          $version = python -c "import silver_palace_exporter as m; print(m.__version__)"
+          if ("v$version" -ne "${{ github.ref_name }}") {
+            throw "Tag ${{ github.ref_name }} doesn't match package version $version"
+          }
+
+      - name: Build download zip
+        shell: pwsh
+        run: |
+          $name = "silver-palace-exporter-${{ github.ref_name }}"
+          New-Item -ItemType Directory "dist/$name" | Out-Null
+          Copy-Item README.md, LICENSE, pyproject.toml, run-exporter.cmd, run-exporter.ps1 "dist/$name/"
+          Copy-Item src, tools -Recurse "dist/$name/"
+          Get-ChildItem "dist/$name" -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
+          Get-ChildItem "dist/$name" -Recurse -Directory -Filter *.egg-info | Remove-Item -Recurse -Force
+          Compress-Archive "dist/$name" "dist/$name.zip"
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $repo = "${{ github.server_url }}/${{ github.repository }}"
+          (Get-Content .github/release-notes.md -Raw).Replace("{{TAG}}", $tag).Replace("{{REPO}}", $repo) |
+            Set-Content dist/notes.md -Encoding utf8
+          gh release create $tag "dist/silver-palace-exporter-$tag.zip" --title $tag --notes-file dist/notes.md --generate-notes
