@@ -5,17 +5,14 @@
    (*-gacha.silverpalacegame.com). All other traffic, including the game itself, passes
    through untouched.
 3. Open Revelation Records in the game and view each banner. Every banner you open is
-   downloaded in full and written to the exports folder.
+   downloaded in full and merged into one file per player in the exports folder.
 4. Press Ctrl+C to finish. The proxy setting is restored and you are asked whether to
    remove the certificate.
 """
 import argparse
 import asyncio
-import datetime as dt
-import json
 import os
 import sys
-import threading
 from pathlib import Path
 
 from . import __version__
@@ -40,44 +37,6 @@ still be against the game's Terms of Service. You use it at your own risk; the a
 accept no responsibility for any consequences, including action against your account.
 Read the README for details.
 """
-
-
-class Exporter:
-    def __init__(self, out_dir: Path):
-        self.out_dir = out_dir
-        self.lock = threading.Lock()
-        self.by_pool = {}
-
-    def __call__(self, session, records, complete):
-        now = dt.datetime.now()
-        pool = session.pool_id or "unknown"
-        doc = {
-            "game": "silver_palace",
-            "exporter": "silver-palace-exporter",
-            "exporter_version": __version__,
-            "format_version": 1,
-            "exported_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-            "region": session.region,
-            "world_id": session.world_id,
-            "role_id": session.role_id,
-            "lang": session.lang,
-            "pool_id": pool,
-            "complete": complete,
-            "count": len(records),
-            "records": records,
-        }
-        self.out_dir.mkdir(parents=True, exist_ok=True)
-        name = f"SilverPalace_{session.role_id or 'player'}_{pool}_{now:%Y%m%d_%H%M%S}.json"
-        path = self.out_dir / name
-        path.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
-
-        with self.lock:
-            # Reopening a banner in the same run replaces its earlier file.
-            previous = self.by_pool.get(pool)
-            if previous and previous != path and previous.exists():
-                previous.unlink()
-            self.by_pool[pool] = path
-        print(f"[ok] Banner {pool}: {len(records)} records -> {path}", flush=True)
 
 
 def ensure_ca() -> Path:
@@ -154,6 +113,7 @@ def main():
 
     from . import winproxy
     from .capture import GachaCapture
+    from .store import PlayerStore
 
     if args.uninstall:
         uninstall()
@@ -175,21 +135,22 @@ def main():
         if not winproxy.install_cert(cer):
             sys.exit("The certificate was not installed; the records page can't be read without it.")
 
-    exporter = Exporter(args.out.resolve())
+    store = PlayerStore(args.out.resolve())
     proxy.enable(args.port)
     print(f"\nProxy running on 127.0.0.1:{args.port}.")
     print("Open Revelation Records in the game and view each banner you want to export.")
     print("Press Ctrl+C here when you are done.\n")
     try:
-        asyncio.run(serve(args.port, GachaCapture(exporter)))
+        asyncio.run(serve(args.port, GachaCapture(store.save)))
     except KeyboardInterrupt:
         pass
     finally:
         proxy.restore()
         print("\nProxy setting restored.")
 
-    if exporter.by_pool:
-        print(f"Exported {len(exporter.by_pool)} banner(s) to {exporter.out_dir}")
+    if store.updated:
+        for role_id, pools in store.updated.items():
+            print(f"Updated {len(pools)} banner(s) in {store.path_for(role_id)}")
     else:
         print("No banners were exported. Make sure the records page loads while the exporter runs.")
 

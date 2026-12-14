@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from silver_palace_exporter import __main__ as cli
-from silver_palace_exporter import capture
+from silver_palace_exporter import capture, store
 
 capture.time.sleep = lambda _seconds: None
 
@@ -81,24 +81,60 @@ class CaptureTests(unittest.TestCase):
         self.assertFalse(allow.match("www.youtube.com:443"))
 
 
-class ExporterTests(unittest.TestCase):
-    def test_reopening_a_banner_replaces_its_file(self):
+def rec(name, date):
+    return {"item_name": name, "date": date, "pool_type_name": "Debut Performance"}
+
+
+class MergeTests(unittest.TestCase):
+    OLD = [rec("C", "2026-12-10 10:00:00"), rec("B", "2026-06-01 10:00:00"), rec("A", "2026-05-01 10:00:00")]
+
+    def test_complete_download_keeps_history_the_server_dropped(self):
+        fresh = [rec("D", "2026-12-14 11:00:00"), rec("C", "2026-12-10 10:00:00"), rec("B", "2026-06-01 10:00:00")]
+        merged = store.merge_records(self.OLD, fresh, complete=True)
+        self.assertEqual([r["item_name"] for r in merged], ["D", "C", "B", "A"])
+
+    def test_same_download_twice_adds_nothing(self):
+        merged = store.merge_records(self.OLD, list(self.OLD), complete=True)
+        self.assertEqual(merged, self.OLD)
+
+    def test_incomplete_download_never_splits_a_ten_pull(self):
+        stored = [rec(f"x{i}", "2026-12-14 11:25:53") for i in range(10)]
+        fresh = [rec("new", "2026-12-14 12:00:00")] + stored[:4]  # stopped mid 10-pull
+        merged = store.merge_records(stored, fresh, complete=False)
+        self.assertEqual(len(merged), 11)
+        self.assertEqual(merged[0]["item_name"], "new")
+
+    def test_empty_download_keeps_stored(self):
+        self.assertEqual(store.merge_records(self.OLD, [], complete=True), self.OLD)
+
+
+class PlayerStoreTests(unittest.TestCase):
+    def test_one_file_per_player_with_all_banners(self):
         with tempfile.TemporaryDirectory() as tmp:
-            exporter = cli.Exporter(Path(tmp))
-            first = make_session()
-            exporter(first, [{"item_name": "A"}], True)
-            old_file = exporter.by_pool["4001"]
-            # Force a different file name for the second export
-            exporter.by_pool["4001"] = old_file.rename(old_file.with_name("older.json"))
-            exporter(make_session(), [{"item_name": "A"}, {"item_name": "B"}], True)
+            ps = store.PlayerStore(Path(tmp))
+            ps.save(make_session("4001"), [rec("A", "2026-12-14 11:25:53")], True)
+            ps.save(make_session("1001"), [{"item_name": "Alf", "date": "2026-12-14 11:24:32",
+                                            "pool_type_name": "Standard Repertoire"}], True)
+            ps.save(make_session("4001"), [rec("B", "2026-12-14 12:00:00"), rec("A", "2026-12-14 11:25:53")], True)
 
             files = list(Path(tmp).glob("*.json"))
-            self.assertEqual(len(files), 1)
+            self.assertEqual([f.name for f in files], ["SilverPalace_123.json"])
             doc = json.loads(files[0].read_text(encoding="utf-8"))
-            self.assertEqual(doc["count"], 2)
-            self.assertEqual(doc["pool_id"], "4001")
-            self.assertTrue(doc["complete"])
+            self.assertEqual(doc["format_version"], 2)
+            self.assertEqual(sorted(doc["banners"]), ["1001", "4001"])
+            self.assertEqual(doc["banners"]["4001"]["count"], 2)
+            self.assertEqual(doc["banners"]["1001"]["name"], "Standard Repertoire")
             self.assertNotIn("token", json.dumps(doc))
+
+    def test_imports_files_from_version_0_1(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = {"format_version": 1, "role_id": "123", "pool_id": "4001", "complete": True,
+                   "exported_at": "2026-12-14T04:05:57+00:00", "records": [rec("A", "2026-05-01 10:00:00")]}
+            (Path(tmp) / "SilverPalace_123_4001_20261214_100557.json").write_text(json.dumps(old), encoding="utf-8")
+            ps = store.PlayerStore(Path(tmp))
+            ps.save(make_session("4001"), [rec("B", "2026-12-14 12:00:00")], True)
+            doc = json.loads((Path(tmp) / "SilverPalace_123.json").read_text(encoding="utf-8"))
+            self.assertEqual([r["item_name"] for r in doc["banners"]["4001"]["records"]], ["B", "A"])
 
 
 if __name__ == "__main__":

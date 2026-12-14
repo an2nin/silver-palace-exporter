@@ -66,7 +66,8 @@ parameter, so **you need to open each banner's records once** per run.
 5. Press **Ctrl+C** in the exporter window when you're done. Your proxy setting is restored,
    and you're asked whether to remove the certificate.
 
-Exports are saved to `exports\SilverPalace_<role_id>_<pool_id>_<time>.json`, one file per banner.
+Your history is saved to `exports\SilverPalace_<role_id>.json`, one file per player with every
+banner. Running again updates the same file.
 
 Options:
 
@@ -80,40 +81,56 @@ Options:
 
 ## Export format
 
+There is **one file per player**, `exports\SilverPalace_<role_id>.json`, holding every banner.
+Each run updates it in place:
+
 ```json
 {
   "game": "silver_palace",
   "exporter": "silver-palace-exporter",
-  "exporter_version": "0.1.0",
-  "format_version": 1,
-  "exported_at": "2026-12-14T04:05:57+00:00",
+  "exporter_version": "0.2.0",
+  "format_version": 2,
+  "updated_at": "2026-12-14T04:05:57+00:00",
   "region": "asia",
   "world_id": "976",
   "role_id": "1234567890",
   "lang": "c_en",
-  "pool_id": "4001",
-  "complete": true,
-  "count": 20,
-  "records": [
-    {
-      "item_type_name": "Character",
-      "item_name": "Argos",
-      "level": 1,
-      "pool_type_name": "Debut Performance",
-      "date": "2026-12-14 11:25:53"
+  "banners": {
+    "4001": {
+      "name": "Debut Performance",
+      "updated_at": "2026-12-14T04:05:57+00:00",
+      "last_download_complete": true,
+      "count": 20,
+      "records": [
+        {
+          "item_type_name": "Character",
+          "item_name": "Argos",
+          "level": 1,
+          "pool_type_name": "Debut Performance",
+          "date": "2026-12-14 11:25:53"
+        }
+      ]
     }
-  ]
+  }
 }
 ```
 
-- `records` are in the order the server returns them, newest first.
+- `banners` is keyed by `pool_id`. Banners you didn't open in a run are kept from earlier runs.
+- `records` are newest first, in the order the server returns them.
 - `level` is rarity: `0` normal, `1` purple, `2` purple (rate-up), `3` gold, `4` gold (rate-up).
+- `date` is in your server's time zone, as shown in the game.
+- `last_download_complete` is `false` if a page failed to download. Reopen that banner in the
+  game to retry. Nothing already in the file is lost.
 - Records have **no unique ID**, and every pull in a 10-pull shares the same `date`. Trackers
   should de-duplicate using the date plus the record's position in the list.
-- `complete` is `false` if a page failed to download. Reopen that banner in the game to retry.
-- `date` is in your server's time zone, as shown in the game.
-- The server keeps about **6 months** of history, and new pulls can take **about 1 hour** to
-  appear.
+
+**History is kept beyond 6 months.** The server only returns about 6 months of history, and new
+pulls can take about 1 hour to appear. Each run merges by date: the fresh download replaces
+everything from its oldest record onwards, and older records already in the file are kept. Run
+the exporter at least every few months and your full history builds up over time.
+
+Files written by version 0.1.x (`SilverPalace_<role_id>_<pool_id>_<time>.json`) are imported
+automatically the first time 0.2.0 writes the player file. After that you can delete them.
 
 Known banners (`pool_id`): `1001` Standard Repertoire, `4001` Debut Performance. `1002`, `2001` and
 `3001` also exist. Their names are filled in from the records once you have pulled on them.
@@ -185,6 +202,7 @@ Project layout:
 src/silver_palace_exporter/
   __main__.py   command line, notice, export files
   capture.py    mitmproxy addon: reads the token, downloads all pages
+  store.py      one file per player, merges banners and history across runs
   winproxy.py   Windows proxy setting and certificate store helpers
 tools/
   proxy_check.py  checks whether the game's browser uses the system proxy
